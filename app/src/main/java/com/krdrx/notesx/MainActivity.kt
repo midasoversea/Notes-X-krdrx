@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -225,6 +227,29 @@ private class VaultCrypto(private val context: Context) {
         cachedSalt = salt
         cachedKey = secretKey
         return loaded
+    }
+}
+
+private fun highlightMatches(text: String, query: String) = buildAnnotatedString {
+    append(text)
+    if (query.isBlank() || text.isEmpty()) return@buildAnnotatedString
+    val source = text.lowercase()
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return@buildAnnotatedString
+    var start = 0
+    while (start <= source.length - needle.length) {
+        val index = source.indexOf(needle, start)
+        if (index < 0) break
+        addStyle(
+            SpanStyle(
+                background = Color(0xFFFFD54F),
+                color = Color(0xFF202020),
+                fontWeight = FontWeight.Bold
+            ),
+            index,
+            index + needle.length
+        )
+        start = index + needle.length
     }
 }
 
@@ -550,7 +575,7 @@ private fun VaultHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 items(sorted.size) { index ->
-                    NoteCardView(sorted[index], onOpen = { activeId = sorted[index].id },
+                    NoteCardView(sorted[index], query = search, onOpen = { activeId = sorted[index].id },
                         onPin = { note -> onStoreChange(store.copy(notes = store.notes.map { if (it.id == note.id) it.copy(pinned = !it.pinned) else it }.toMutableList())) },
                         onMore = { showMeta = sorted[index] })
                 }
@@ -558,7 +583,7 @@ private fun VaultHomeScreen(
         } else {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 itemsIndexed(sorted) { _, note ->
-                    NoteCardView(note, onOpen = { activeId = note.id },
+                    NoteCardView(note, query = search, onOpen = { activeId = note.id },
                         onPin = { item -> onStoreChange(store.copy(notes = store.notes.map { if (it.id == item.id) it.copy(pinned = !it.pinned) else it }.toMutableList())) },
                         onMore = { showMeta = note }, fullWidth = true)
                 }
@@ -622,6 +647,7 @@ private fun VaultHomeScreen(
 @Composable
 private fun NoteCardView(
     note: NoteCard,
+    query: String,
     onOpen: () -> Unit,
     onPin: (NoteCard) -> Unit,
     onMore: () -> Unit,
@@ -637,7 +663,7 @@ private fun NoteCardView(
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(note.title, Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                Text(highlightMatches(note.title, query), Modifier.weight(1f), fontWeight = FontWeight.Bold,
                     maxLines = 2, color = MaterialTheme.colorScheme.onBackground)
                 IconButton(onClick = { onPin(note) }, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Default.PushPin, "Sematkan",
@@ -647,7 +673,7 @@ private fun NoteCardView(
                     Icon(Icons.Default.Settings, "Detail")
                 }
             }
-            if (note.label.isNotBlank()) Text(note.label, style = MaterialTheme.typography.labelSmall,
+            if (note.label.isNotBlank()) Text(highlightMatches(note.label, query), style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
             note.data.rows.take(3).forEach { row ->
                 val preview = row.mapIndexedNotNull { index, value ->
@@ -656,7 +682,7 @@ private fun NoteCardView(
                         name.equals("pin", true) || name.contains("kode", true)) null
                     else value.takeIf { it.isNotBlank() }
                 }
-                Text(preview.joinToString("  •  ").take(90),
+                Text(highlightMatches(preview.joinToString("  •  ").take(90), query),
                     style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         }
@@ -761,7 +787,7 @@ private fun SpreadsheetScreen(
                         Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
                             modifier = Modifier.width(width).height(42.dp).clickable { edit = Triple(ri, ci, value) }) {
                             Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (password && !reveal && value.isNotEmpty()) "••••••••" else value,
+                                Text(if (password && !reveal && value.isNotEmpty()) "••••••••" else highlightMatches(value, query),
                                     Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
                                 if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
                                     Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
