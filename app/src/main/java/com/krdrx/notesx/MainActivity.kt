@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -98,36 +99,41 @@ private data class NoteCard(
     val updated: Long = System.currentTimeMillis()
 )
 
+private fun noteJson(note: NoteCard): JSONObject = JSONObject().put("id", note.id).put("title", note.title)
+    .put("data", JSONObject(note.data.json())).put("label", note.label).put("color", note.color)
+    .put("pinned", note.pinned).put("updated", note.updated)
+
 private data class VaultStore(
     val notes: MutableList<NoteCard>,
     val darkTheme: Boolean = false,
-    val gridMode: Boolean = true
+    val gridMode: Boolean = true,
+    val trash: MutableList<NoteCard> = mutableListOf()
 ) {
-    fun json(): String = JSONObject().put("version", 2).put("darkTheme", darkTheme)
-        .put("gridMode", gridMode).put("notes", JSONArray().also { array ->
-            notes.forEach { note ->
-                array.put(JSONObject().put("id", note.id).put("title", note.title)
-                    .put("data", JSONObject(note.data.json())).put("label", note.label)
-                    .put("color", note.color).put("pinned", note.pinned).put("updated", note.updated))
-            }
-        }).toString()
+    fun json(): String = JSONObject().put("version", 3).put("darkTheme", darkTheme)
+        .put("gridMode", gridMode)
+        .put("notes", JSONArray().also { a -> notes.forEach { a.put(noteJson(it)) } })
+        .put("trashNotes", JSONArray().also { a -> trash.forEach { a.put(noteJson(it)) } })
+        .toString()
 
     companion object {
         fun parse(raw: String): VaultStore {
             val root = JSONObject(raw)
             if (root.has("notes")) {
-                val array = root.getJSONArray("notes")
-                val notes = MutableList(array.length()) { i ->
-                    val item = array.getJSONObject(i)
-                    NoteCard(
-                        item.optString("id", java.util.UUID.randomUUID().toString()),
-                        item.optString("title", "Tanpa judul"),
-                        VaultData.parse(item.getJSONObject("data").toString()),
-                        item.optString("label", ""), item.optInt("color", 0),
-                        item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis())
-                    )
+                fun parseArray(key: String): MutableList<NoteCard> {
+                    val array = root.optJSONArray(key) ?: JSONArray()
+                    return MutableList(array.length()) { i ->
+                        val item = array.getJSONObject(i)
+                        NoteCard(
+                            item.optString("id", java.util.UUID.randomUUID().toString()),
+                            item.optString("title", "Tanpa judul"),
+                            VaultData.parse(item.getJSONObject("data").toString()),
+                            item.optString("label", ""), item.optInt("color", 0),
+                            item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis())
+                        )
+                    }
                 }
-                return VaultStore(notes, root.optBoolean("darkTheme", false), root.optBoolean("gridMode", true))
+                return VaultStore(parseArray("notes"), root.optBoolean("darkTheme", false),
+                    root.optBoolean("gridMode", true), parseArray("trashNotes"))
             }
             // Migrasi otomatis format lama: satu spreadsheet menjadi kartu pertama.
             val legacy = VaultData.parse(raw)
@@ -396,6 +402,8 @@ private fun NotesXApp() {
                     dark = updated.darkTheme
                     val password = pin
                     val snapshot = updated.copy(notes = updated.notes.map { note ->
+                        note.copy(data = VaultData(note.data.columns.toMutableList(), note.data.rows.map { it.toMutableList() }.toMutableList()))
+                    }.toMutableList(), trash = updated.trash.map { note ->
                         note.copy(data = VaultData(note.data.columns.toMutableList(), note.data.rows.map { it.toMutableList() }.toMutableList()))
                     }.toMutableList())
                     scope.launch {
