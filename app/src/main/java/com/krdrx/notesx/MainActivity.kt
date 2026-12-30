@@ -706,7 +706,7 @@ private fun VaultHomeScreen(
                                 Surface(Modifier.size(34.dp).clickable {
                                     onStoreChange(store.copy(notes = store.notes.map { if (it.id == note.id) it.copy(color = index) else it }.toMutableList()))
                                     colorNote = null
-                                }, color = shade, shape = RoundedCornerShape(50))
+                                }, color = shade, shape = RoundedCornerShape(50)) {}
                             }
                         }
                     }
