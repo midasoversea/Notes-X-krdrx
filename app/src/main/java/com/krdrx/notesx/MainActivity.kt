@@ -789,6 +789,7 @@ private fun TrashScreen(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun NoteCardView(
     note: NoteCard,
