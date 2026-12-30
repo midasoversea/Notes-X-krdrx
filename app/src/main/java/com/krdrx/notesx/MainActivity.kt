@@ -787,7 +787,7 @@ private fun SpreadsheetScreen(
                         Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
                             modifier = Modifier.width(width).height(42.dp).clickable { edit = Triple(ri, ci, value) }) {
                             Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (password && !reveal && value.isNotEmpty()) "••••••••" else highlightMatches(value, query),
+                                Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
                                     Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
                                 if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
                                     Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
