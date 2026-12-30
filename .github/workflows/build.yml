@@ -4,6 +4,12 @@ on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      build_release:
+        description: "Bangun APK release bertanda tangan permanen"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -25,9 +31,39 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle assembleDebug
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Notes-X-krdrx-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build signed release APK
+        if: ${{ inputs.build_release == true }}
+        env:
+          NOTESX_KEYSTORE_BASE64: ${{ secrets.NOTESX_KEYSTORE_BASE64 }}
+          NOTESX_KEYSTORE_PASSWORD: ${{ secrets.NOTESX_KEYSTORE_PASSWORD }}
+          NOTESX_KEY_ALIAS: ${{ secrets.NOTESX_KEY_ALIAS }}
+          NOTESX_KEY_PASSWORD: ${{ secrets.NOTESX_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in NOTESX_KEYSTORE_BASE64 NOTESX_KEYSTORE_PASSWORD NOTESX_KEY_ALIAS NOTESX_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::GitHub Secret $name belum diatur."
+              exit 1
+            fi
+          done
+
+          export NOTESX_KEYSTORE_PATH="$RUNNER_TEMP/notesx-release.jks"
+          printf '%s' "$NOTESX_KEYSTORE_BASE64" | base64 --decode > "$NOTESX_KEYSTORE_PATH"
+          trap 'rm -f "$NOTESX_KEYSTORE_PATH"' EXIT
+          gradle assembleRelease
+
+      - name: Upload signed release APK
+        if: ${{ inputs.build_release == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notes-X-krdrx-release
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
