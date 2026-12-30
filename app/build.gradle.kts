@@ -4,6 +4,27 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseKeystorePath = System.getenv("NOTESX_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("NOTESX_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("NOTESX_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("NOTESX_KEY_PASSWORD")
+val releaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+
+if (releaseBuildRequested && listOf(
+        releaseKeystorePath,
+        releaseStorePassword,
+        releaseKeyAlias,
+        releaseKeyPassword
+    ).any { it.isNullOrBlank() }
+) {
+    throw GradleException(
+        "Release signing belum dikonfigurasi. Isi NOTESX_KEYSTORE_PATH, " +
+            "NOTESX_KEYSTORE_PASSWORD, NOTESX_KEY_ALIAS, dan NOTESX_KEY_PASSWORD."
+    )
+}
+
 android {
     namespace = "com.krdrx.notesx"
     compileSdk = 35
@@ -14,6 +35,23 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(releaseKeystorePath ?: "missing-release-keystore.jks")
+            storePassword = releaseStorePassword ?: ""
+            keyAlias = releaseKeyAlias ?: ""
+            keyPassword = releaseKeyPassword ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures { compose = true }
