@@ -653,8 +653,8 @@ private fun VaultHomeScreen(
                     OutlinedTextField(label, { label = it }, label = { Text("Label") }, singleLine = true)
                     Text("Warna kartu")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0, 1, 2, 3, 4).forEach { value ->
-                            val colors = listOf(Color(0xFF80CBC4), Color(0xFF90CAF9), Color(0xFFA5D6A7), Color(0xFFFFCC80), Color(0xFFCE93D8))
+                        listOf(0, 1, 2, 3, 4, 5, 6, 7).forEach { value ->
+                            val colors = listOf(Color(0xFF80CBC4), Color(0xFF90CAF9), Color(0xFFA5D6A7), Color(0xFFFFCC80), Color(0xFFCE93D8), Color(0xFFEF9A9A), Color(0xFFB0BEC5), Color(0xFF80DEEA))
                             Surface(
                                 modifier = Modifier.size(30.dp).clickable { color = value },
                                 color = colors[value], shape = RoundedCornerShape(50),
@@ -797,9 +797,9 @@ private fun NoteCardView(
     onLongPress: () -> Unit,
     fullWidth: Boolean = false
 ) {
-    val palette = listOf(Color(0xFFE0F2F1), Color(0xFFE3F2FD), Color(0xFFE8F5E9), Color(0xFFFFF3E0), Color(0xFFF3E5F5))
-    val darkPalette = listOf(Color(0xFF214A45), Color(0xFF243F59), Color(0xFF294A35), Color(0xFF55412A), Color(0xFF4A3454))
-    val background = if (MaterialTheme.colorScheme.background == DarkBg) darkPalette[note.color.coerceIn(0,4)] else palette[note.color.coerceIn(0,4)]
+    val palette = listOf(Color(0xFFE0F2F1), Color(0xFFE3F2FD), Color(0xFFE8F5E9), Color(0xFFFFF3E0), Color(0xFFF3E5F5), Color(0xFFFFEBEE), Color(0xFFECEFF1), Color(0xFFE0F7FA))
+    val darkPalette = listOf(Color(0xFF214A45), Color(0xFF243F59), Color(0xFF294A35), Color(0xFF55412A), Color(0xFF4A3454), Color(0xFF56343A), Color(0xFF3B454A), Color(0xFF24464A))
+    val background = if (MaterialTheme.colorScheme.background == DarkBg) darkPalette[note.color.coerceIn(0,7)] else palette[note.color.coerceIn(0,7)]
     Surface(
         color = background, shape = RoundedCornerShape(12.dp),
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -854,7 +854,7 @@ private fun NewNoteScreen(
         Spacer(Modifier.height(12.dp))
         Text("Warna kartu")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(Color(0xFF80CBC4), Color(0xFF90CAF9), Color(0xFFA5D6A7), Color(0xFFFFCC80), Color(0xFFCE93D8)).forEachIndexed { index, shade ->
+            listOf(Color(0xFF80CBC4), Color(0xFF90CAF9), Color(0xFFA5D6A7), Color(0xFFFFCC80), Color(0xFFCE93D8), Color(0xFFEF9A9A), Color(0xFFB0BEC5), Color(0xFF80DEEA)).forEachIndexed { index, shade ->
                 Surface(modifier = Modifier.size(34.dp).clickable { color = index },
                     color = shade, shape = RoundedCornerShape(50),
                     border = if (color == index) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null) {}
