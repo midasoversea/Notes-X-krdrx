@@ -908,7 +908,7 @@ private fun SpreadsheetScreen(
                     modifier = Modifier.width(width).height(40.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
-                            Text(title, maxLines = 1, fontWeight = FontWeight.Bold)
+                            Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
                         }
                         IconButton(onClick = {
                             onChange(note.copy(data = data.copy(
