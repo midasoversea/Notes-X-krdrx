@@ -483,8 +483,6 @@ private fun VaultHomeScreen(
     var colorNote by remember { mutableStateOf<NoteCard?>(null) }
     var deleteNote by remember { mutableStateOf<NoteCard?>(null) }
     var showTrash by remember { mutableStateOf(false) }
-    var confirmPermanent by remember { mutableStateOf<NoteCard?>(null) }
-    var confirmEmptyTrash by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
 
     BackHandler {
@@ -521,8 +519,10 @@ private fun VaultHomeScreen(
                 onStoreChange(store.copy(notes = (store.notes + note).toMutableList(),
                     trash = store.trash.filterNot { it.id == note.id }.toMutableList()))
             },
-            onDeletePermanently = { confirmPermanent = it },
-            onEmptyTrash = { confirmEmptyTrash = true }
+            onDeletePermanently = { note ->
+                onStoreChange(store.copy(trash = store.trash.filterNot { it.id == note.id }.toMutableList()))
+            },
+            onEmptyTrash = { onStoreChange(store.copy(trash = mutableListOf())) }
         )
         return
     }
@@ -727,26 +727,7 @@ private fun VaultHomeScreen(
             dismissButton = { TextButton(onClick = { deleteNote = null }) { Text("Batal") } })
     }
 
-    if (confirmPermanent != null) {
-        val note = confirmPermanent!!
-        AlertDialog(onDismissRequest = { confirmPermanent = null }, title = { Text("Hapus permanen?") },
-            text = { Text("Catatan “${note.title}” tidak dapat dipulihkan.") },
-            confirmButton = { TextButton(onClick = {
-                onStoreChange(store.copy(trash = store.trash.filterNot { it.id == note.id }.toMutableList()))
-                confirmPermanent = null
-            }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmPermanent = null }) { Text("Batal") } })
-    }
 
-    if (confirmEmptyTrash) {
-        AlertDialog(onDismissRequest = { confirmEmptyTrash = false }, title = { Text("Kosongkan Tempat Sampah?") },
-            text = { Text("Semua ${store.trash.size} catatan akan dihapus permanen.") },
-            confirmButton = { TextButton(onClick = {
-                onStoreChange(store.copy(trash = mutableListOf()))
-                confirmEmptyTrash = false
-            }) { Text("Kosongkan", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmEmptyTrash = false }) { Text("Batal") } })
-    }
 }
 
 @Composable
@@ -757,6 +738,8 @@ private fun TrashScreen(
     onDeletePermanently: (NoteCard) -> Unit,
     onEmptyTrash: () -> Unit
 ) {
+    var pendingDelete by remember { mutableStateOf<NoteCard?>(null) }
+    var confirmEmpty by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
@@ -766,7 +749,7 @@ private fun TrashScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Tempat Sampah kosong") }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onEmptyTrash) { Text("Kosongkan Tempat Sampah", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { confirmEmpty = true }) { Text("Kosongkan Tempat Sampah", color = MaterialTheme.colorScheme.error) }
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(notes) { _, note ->
@@ -777,13 +760,32 @@ private fun TrashScreen(
                             if (note.label.isNotBlank()) Text(note.label, style = MaterialTheme.typography.labelSmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 TextButton(onClick = { onRestore(note) }) { Text("Pulihkan") }
-                                TextButton(onClick = { onDeletePermanently(note) }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) }
+                                TextButton(onClick = { pendingDelete = note }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
                 }
             }
         }
+    }
+    if (pendingDelete != null) {
+        val note = pendingDelete!!
+        AlertDialog(onDismissRequest = { pendingDelete = null },
+            title = { Text("Hapus permanen?") },
+            text = { Text("Catatan “${note.title}” tidak dapat dipulihkan.") },
+            confirmButton = { TextButton(onClick = { onDeletePermanently(note); pendingDelete = null }) {
+                Text("Hapus permanen", color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Batal") } })
+    }
+    if (confirmEmpty) {
+        AlertDialog(onDismissRequest = { confirmEmpty = false },
+            title = { Text("Kosongkan Tempat Sampah?") },
+            text = { Text("Semua ${notes.size} catatan akan dihapus permanen.") },
+            confirmButton = { TextButton(onClick = { onEmptyTrash(); confirmEmpty = false }) {
+                Text("Kosongkan", color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("Batal") } })
     }
 }
 
