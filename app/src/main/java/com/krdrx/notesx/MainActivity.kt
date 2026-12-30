@@ -471,11 +471,21 @@ private fun VaultHomeScreen(
     var creating by remember { mutableStateOf(false) }
     var grid by remember(store.gridMode) { mutableStateOf(store.gridMode) }
     var showMeta by remember { mutableStateOf<NoteCard?>(null) }
+    var actionNote by remember { mutableStateOf<NoteCard?>(null) }
+    var colorNote by remember { mutableStateOf<NoteCard?>(null) }
+    var deleteNote by remember { mutableStateOf<NoteCard?>(null) }
+    var showTrash by remember { mutableStateOf(false) }
+    var confirmPermanent by remember { mutableStateOf<NoteCard?>(null) }
+    var confirmEmptyTrash by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
 
     BackHandler {
         when {
             showMeta != null -> showMeta = null
+            actionNote != null -> actionNote = null
+            colorNote != null -> colorNote = null
+            deleteNote != null -> deleteNote = null
+            showTrash -> showTrash = false
             creating -> creating = false
             activeId != null -> activeId = null
             else -> onLock()
@@ -486,10 +496,25 @@ private fun VaultHomeScreen(
     if (active != null) {
         SpreadsheetScreen(
             note = active,
+            initialQuery = search,
             onBack = { activeId = null },
             onChange = { changed ->
                 onStoreChange(store.copy(notes = store.notes.map { if (it.id == changed.id) changed else it }.toMutableList()))
             }
+        )
+        return
+    }
+
+    if (showTrash) {
+        TrashScreen(
+            notes = store.trash,
+            onBack = { showTrash = false },
+            onRestore = { note ->
+                onStoreChange(store.copy(notes = (store.notes + note).toMutableList(),
+                    trash = store.trash.filterNot { it.id == note.id }.toMutableList()))
+            },
+            onDeletePermanently = { confirmPermanent = it },
+            onEmptyTrash = { confirmEmptyTrash = true }
         )
         return
     }
@@ -577,7 +602,7 @@ private fun VaultHomeScreen(
                 items(sorted.size) { index ->
                     NoteCardView(sorted[index], query = search, onOpen = { activeId = sorted[index].id },
                         onPin = { note -> onStoreChange(store.copy(notes = store.notes.map { if (it.id == note.id) it.copy(pinned = !it.pinned) else it }.toMutableList())) },
-                        onMore = { showMeta = sorted[index] })
+                        onMore = { showMeta = sorted[index] }, onLongPress = { actionNote = sorted[index] })
                 }
             }
         } else {
@@ -585,11 +610,15 @@ private fun VaultHomeScreen(
                 itemsIndexed(sorted) { _, note ->
                     NoteCardView(note, query = search, onOpen = { activeId = note.id },
                         onPin = { item -> onStoreChange(store.copy(notes = store.notes.map { if (it.id == item.id) it.copy(pinned = !it.pinned) else it }.toMutableList())) },
-                        onMore = { showMeta = note }, fullWidth = true)
+                        onMore = { showMeta = note }, onLongPress = { actionNote = note }, fullWidth = true)
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { showTrash = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Tempat Sampah (${store.trash.size})")
+        }
+        Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
             Text("Ekspor cadangan terenkripsi")
         }
@@ -626,9 +655,9 @@ private fun VaultHomeScreen(
                         }
                     }
                     TextButton(onClick = {
-                        onStoreChange(store.copy(notes = store.notes.filterNot { it.id == note.id }.toMutableList()))
+                        deleteNote = note
                         showMeta = null
-                    }) { Text("Hapus catatan", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("Pindahkan ke Tempat Sampah", color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
@@ -642,6 +671,112 @@ private fun VaultHomeScreen(
             dismissButton = { TextButton(onClick = { showMeta = null }) { Text("Batal") } }
         )
     }
+
+    if (actionNote != null) {
+        val note = actionNote!!
+        AlertDialog(onDismissRequest = { actionNote = null }, title = { Text(note.title) },
+            text = { Text("Pilih tindakan untuk catatan ini.") },
+            confirmButton = { TextButton(onClick = { colorNote = note; actionNote = null }) { Text("Ubah warna kartu") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { deleteNote = note; actionNote = null }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { actionNote = null }) { Text("Batal") }
+                }
+            })
+    }
+
+    if (colorNote != null) {
+        val note = colorNote!!
+        val palette = listOf(0xFF80CBC4, 0xFF90CAF9, 0xFFA5D6A7, 0xFFFFCC80, 0xFFCE93D8, 0xFFEF9A9A, 0xFFB0BEC5, 0xFF80DEEA).map { Color(it) }
+        AlertDialog(onDismissRequest = { colorNote = null }, title = { Text("Ubah warna kartu") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    palette.chunked(4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { shade ->
+                                val index = palette.indexOf(shade)
+                                Surface(Modifier.size(34.dp).clickable {
+                                    onStoreChange(store.copy(notes = store.notes.map { if (it.id == note.id) it.copy(color = index) else it }.toMutableList()))
+                                    colorNote = null
+                                }, color = shade, shape = RoundedCornerShape(50))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { colorNote = null }) { Text("Batal") } })
+    }
+
+    if (deleteNote != null) {
+        val note = deleteNote!!
+        AlertDialog(onDismissRequest = { deleteNote = null }, title = { Text("Pindahkan ke Tempat Sampah?") },
+            text = { Text("“${note.title}” dapat dipulihkan kapan saja dari Tempat Sampah.") },
+            confirmButton = { TextButton(onClick = {
+                onStoreChange(store.copy(notes = store.notes.filterNot { it.id == note.id }.toMutableList(),
+                    trash = (store.trash.filterNot { it.id == note.id } + note).toMutableList()))
+                deleteNote = null
+            }) { Text("Pindahkan") } },
+            dismissButton = { TextButton(onClick = { deleteNote = null }) { Text("Batal") } })
+    }
+
+    if (confirmPermanent != null) {
+        val note = confirmPermanent!!
+        AlertDialog(onDismissRequest = { confirmPermanent = null }, title = { Text("Hapus permanen?") },
+            text = { Text("Catatan “${note.title}” tidak dapat dipulihkan.") },
+            confirmButton = { TextButton(onClick = {
+                onStoreChange(store.copy(trash = store.trash.filterNot { it.id == note.id }.toMutableList()))
+                confirmPermanent = null
+            }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmPermanent = null }) { Text("Batal") } })
+    }
+
+    if (confirmEmptyTrash) {
+        AlertDialog(onDismissRequest = { confirmEmptyTrash = false }, title = { Text("Kosongkan Tempat Sampah?") },
+            text = { Text("Semua ${store.trash.size} catatan akan dihapus permanen.") },
+            confirmButton = { TextButton(onClick = {
+                onStoreChange(store.copy(trash = mutableListOf()))
+                confirmEmptyTrash = false
+            }) { Text("Kosongkan", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmEmptyTrash = false }) { Text("Batal") } })
+    }
+}
+
+@Composable
+private fun TrashScreen(
+    notes: List<NoteCard>,
+    onBack: () -> Unit,
+    onRestore: (NoteCard) -> Unit,
+    onDeletePermanently: (NoteCard) -> Unit,
+    onEmptyTrash: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
+            Text("Tempat Sampah", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        if (notes.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Tempat Sampah kosong") }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onEmptyTrash) { Text("Kosongkan Tempat Sampah", color = MaterialTheme.colorScheme.error) }
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(notes) { _, note ->
+                    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(note.title, fontWeight = FontWeight.Bold)
+                            if (note.label.isNotBlank()) Text(note.label, style = MaterialTheme.typography.labelSmall)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { onRestore(note) }) { Text("Pulihkan") }
+                                TextButton(onClick = { onDeletePermanently(note) }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -651,6 +786,7 @@ private fun NoteCardView(
     onOpen: () -> Unit,
     onPin: (NoteCard) -> Unit,
     onMore: () -> Unit,
+    onLongPress: () -> Unit,
     fullWidth: Boolean = false
 ) {
     val palette = listOf(Color(0xFFE0F2F1), Color(0xFFE3F2FD), Color(0xFFE8F5E9), Color(0xFFFFF3E0), Color(0xFFF3E5F5))
@@ -659,7 +795,7 @@ private fun NoteCardView(
     Surface(
         color = background, shape = RoundedCornerShape(12.dp),
         border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().clickable { onOpen() }
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLongPress)
     ) {
         Column(Modifier.padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -725,10 +861,11 @@ private fun NewNoteScreen(
 @Composable
 private fun SpreadsheetScreen(
     note: NoteCard,
+    initialQuery: String,
     onBack: () -> Unit,
     onChange: (NoteCard) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by remember(note.id, initialQuery) { mutableStateOf(initialQuery) }
     var edit by remember { mutableStateOf<Triple<Int, Int, String>?>(null) }
     var columnDialog by remember { mutableStateOf(false) }
     var newColumn by remember { mutableStateOf("") }
@@ -740,8 +877,8 @@ private fun SpreadsheetScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
             Column(Modifier.weight(1f)) {
-                Text(note.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                if (note.label.isNotBlank()) Text(note.label, style = MaterialTheme.typography.labelSmall)
+                Text(highlightMatches(note.title, query), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (note.label.isNotBlank()) Text(highlightMatches(note.label, query), style = MaterialTheme.typography.labelSmall)
             }
             IconButton(onClick = { columnDialog = true }) { Icon(Icons.Default.Add, "Tambah kolom") }
         }
