@@ -1165,78 +1165,77 @@ private fun SpreadsheetScreen(
         val width = if (data.columns.size in 1..3) (screenWidth - 16.dp * data.columns.size) / data.columns.size else 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
         val density = LocalDensity.current.density
-        Row(Modifier.horizontalScroll(tableScrollState)) {
-            data.columns.forEachIndexed { col, title ->
-                val colWidth = (data.columnWidths.getOrNull(col)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).dp
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
-                    modifier = Modifier.width(colWidth).height(40.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
-                            Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
-                        }
-                        IconButton(onClick = {
-                            onChange(note.copy(data = data.copy(
-                                columns = data.columns.toMutableList().also { it.removeAt(col) },
-                                rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList(),
-                                columnWidths = data.columnWidths.toMutableList().also { if (col < it.size) it.removeAt(col) }
-                            ), updated = System.currentTimeMillis()))
-                        }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp)) }
-                    }
-                }
-                Box(Modifier.width(16.dp).height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .pointerInput(note.id, col) {
-                        detectDragGesturesAfterLongPress(onDrag = { change, drag ->
-                            change.consume()
-                            val latest = latestNote
-                            val latestData = latest.data
-                            val widths = MutableList(latestData.columns.size) { i ->
-                                latestData.columnWidths.getOrNull(i)?.takeIf { it != 132f || latestData.columns.size > 3 } ?: width.value
-                            }
-                            if (col !in widths.indices) return@detectDragGesturesAfterLongPress
-                            val current = widths[col]
-                            val delta = drag.x / density
-                            if (col < widths.lastIndex) {
-                                val applied = delta.coerceIn(72f - current, widths[col + 1] - 72f)
-                                widths[col] = current + applied
-                                widths[col + 1] -= applied
-                            } else {
-                                widths[col] = (current + delta).coerceIn(72f, 520f)
-                            }
-                            onChange(latest.copy(data = latestData.copy(columnWidths = widths.toMutableList()), updated = System.currentTimeMillis()))
-                        })
-                    }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.width(3.dp).fillMaxHeight(0.72f).background(Color(0xFF269B69), RoundedCornerShape(2.dp)))
-                }
-            }
+        val columnWidths = data.columns.indices.map { col ->
+            (data.columnWidths.getOrNull(col)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).coerceIn(72f, 520f)
         }
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(data.rows.mapIndexed { i, row -> i to row }.filter { (_, row) ->
-                query.isBlank() || row.any { it.contains(query, true) }
-            }) { _, pair ->
-                val ri = pair.first
-                Row(Modifier.horizontalScroll(tableScrollState)) {
-                    pair.second.forEachIndexed { ci, value ->
-                        val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
-                        var reveal by remember(value, ri, ci) { mutableStateOf(false) }
-                        Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                            modifier = Modifier.width((data.columnWidths.getOrNull(ci)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).dp)
-                                .defaultMinSize(minHeight = 42.dp).clickable { edit = Triple(ri, ci, value) }) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
-                                    Modifier.weight(1f), softWrap = true, style = MaterialTheme.typography.bodySmall)
-                                if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
-                                    Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
+        Row(Modifier.weight(1f).fillMaxWidth().horizontalScroll(tableScrollState)) {
+            Column {
+                Row {
+                    data.columns.forEachIndexed { col, title ->
+                        val colWidth = columnWidths[col].dp
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
+                            modifier = Modifier.width(colWidth).height(40.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
+                                    Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
                                 }
+                                IconButton(onClick = {
+                                    onChange(note.copy(data = data.copy(
+                                        columns = data.columns.toMutableList().also { it.removeAt(col) },
+                                        rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList(),
+                                        columnWidths = data.columnWidths.toMutableList().also { if (col < it.size) it.removeAt(col) }
+                                    ), updated = System.currentTimeMillis()))
+                                }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp)) }
                             }
                         }
-                        Spacer(Modifier.width(16.dp))
+                        Box(Modifier.width(16.dp).height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(note.id, col) {
+                                detectDragGesturesAfterLongPress(onDrag = { change, drag ->
+                                    change.consume()
+                                    val latest = latestNote
+                                    val latestData = latest.data
+                                    if (col !in latestData.columns.indices) return@detectDragGesturesAfterLongPress
+                                    val widths = MutableList(latestData.columns.size) { i ->
+                                        (latestData.columnWidths.getOrNull(i)?.takeIf { it != 132f || latestData.columns.size > 3 } ?: width.value).coerceIn(72f, 520f)
+                                    }
+                                    widths[col] = (widths[col] + drag.x / density).coerceIn(72f, 520f)
+                                    onChange(latest.copy(data = latestData.copy(columnWidths = widths.toMutableList()), updated = System.currentTimeMillis()))
+                                })
+                            }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.width(3.dp).fillMaxHeight(0.72f).background(Color(0xFF269B69), RoundedCornerShape(2.dp)))
+                        }
                     }
-                    Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                        modifier = Modifier.width(36.dp).height(42.dp)) {
-                        IconButton(onClick = {
-                            onChange(note.copy(data = data.copy(rows = data.rows.toMutableList().also { it.removeAt(ri) }),
-                                updated = System.currentTimeMillis()))
-                        }) { Icon(Icons.Default.Delete, "Hapus baris", modifier = Modifier.size(15.dp)) }
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(data.rows.mapIndexed { i, row -> i to row }.filter { (_, row) ->
+                        query.isBlank() || row.any { it.contains(query, true) }
+                    }) { _, pair ->
+                        val ri = pair.first
+                        Row {
+                            pair.second.forEachIndexed { ci, value ->
+                                val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
+                                var reveal by remember(value, ri, ci) { mutableStateOf(false) }
+                                Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
+                                    modifier = Modifier.width(columnWidths.getOrElse(ci) { width.value }.dp)
+                                        .defaultMinSize(minHeight = 42.dp).clickable { edit = Triple(ri, ci, value) }) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
+                                            Modifier.weight(1f), softWrap = true, style = MaterialTheme.typography.bodySmall)
+                                        if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
+                                            Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(16.dp))
+                            }
+                            Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
+                                modifier = Modifier.width(36.dp).height(42.dp)) {
+                                IconButton(onClick = {
+                                    onChange(note.copy(data = data.copy(rows = data.rows.toMutableList().also { it.removeAt(ri) }),
+                                        updated = System.currentTimeMillis()))
+                                }) { Icon(Icons.Default.Delete, "Hapus baris", modifier = Modifier.size(15.dp)) }
+                            }
+                        }
                     }
                 }
             }
