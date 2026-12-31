@@ -1030,7 +1030,7 @@ private fun SpreadsheetScreen(
             val name = displayName?.takeIf { it.isNotBlank() }
                 ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
                 ?: "lampiran"
-            val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val extension = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
             val inferredMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
             val mime = context.contentResolver.getType(uri) ?: inferredMime ?: "application/octet-stream"
             val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), name, mime, Base64.getEncoder().encodeToString(bytes))
