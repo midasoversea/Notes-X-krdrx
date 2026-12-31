@@ -99,9 +99,18 @@ private data class NoteCard(
     val updated: Long = System.currentTimeMillis()
 )
 
-private fun noteJson(note: NoteCard): JSONObject = JSONObject().put("id", note.id).put("title", note.title)
-    .put("data", JSONObject(note.data.json())).put("label", note.label).put("color", note.color)
-    .put("pinned", note.pinned).put("updated", note.updated)
+private fun noteJson(note: NoteCard): JSONObject {
+    val data = JSONObject().put("columns", JSONArray().also { array ->
+        note.data.columns.forEach { array.put(it) }
+    }).put("rows", JSONArray().also { array ->
+        note.data.rows.forEach { row -> array.put(JSONArray().also { cells ->
+            row.forEach { cells.put(it) }
+        }) }
+    })
+    return JSONObject().put("id", note.id).put("title", note.title)
+        .put("data", data).put("label", note.label).put("color", note.color)
+        .put("pinned", note.pinned).put("updated", note.updated)
+}
 
 private data class VaultStore(
     val notes: MutableList<NoteCard>,
