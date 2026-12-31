@@ -1023,10 +1023,12 @@ private fun SpreadsheetScreen(
         }
         val width = 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
+        val density = LocalDensity.current.density
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             data.columns.forEachIndexed { col, title ->
+                val colWidth = (data.columnWidths.getOrNull(col) ?: width.value).dp
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
-                    modifier = Modifier.width(width).height(40.dp)) {
+                    modifier = Modifier.width(colWidth).height(40.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
                             Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
@@ -1034,10 +1036,30 @@ private fun SpreadsheetScreen(
                         IconButton(onClick = {
                             onChange(note.copy(data = data.copy(
                                 columns = data.columns.toMutableList().also { it.removeAt(col) },
-                                rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList()
+                                rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList(),
+                                columnWidths = data.columnWidths.toMutableList().also { if (col < it.size) it.removeAt(col) }
                             ), updated = System.currentTimeMillis()))
                         }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp)) }
                     }
+                }
+                Box(Modifier.width(16.dp).height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .pointerInput(col, data.columnWidths) {
+                        detectDragGesturesAfterLongPress(onDrag = { change, drag ->
+                            change.consume()
+                            val widths = MutableList(data.columns.size) { i -> data.columnWidths.getOrNull(i) ?: width.value }
+                            val current = widths[col]
+                            val delta = drag.x / density
+                            if (col < widths.lastIndex) {
+                                val applied = delta.coerceIn(72f - current, widths[col + 1] - 72f)
+                                widths[col] = current + applied
+                                widths[col + 1] -= applied
+                            } else {
+                                widths[col] = (current + delta).coerceIn(72f, 520f)
+                            }
+                            onChange(note.copy(data = data.copy(columnWidths = widths), updated = System.currentTimeMillis()))
+                        })
+                    }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(3.dp).fillMaxHeight(0.72f).background(Color(0xFF269B69), RoundedCornerShape(2.dp)))
                 }
             }
         }
@@ -1051,10 +1073,11 @@ private fun SpreadsheetScreen(
                         val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
                         var reveal by remember(value, ri, ci) { mutableStateOf(false) }
                         Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                            modifier = Modifier.width(width).height(42.dp).clickable { edit = Triple(ri, ci, value) }) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            modifier = Modifier.width((data.columnWidths.getOrNull(ci) ?: width.value).dp)
+                                .defaultMinSize(minHeight = 42.dp).clickable { edit = Triple(ri, ci, value) }) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
-                                    Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                                    Modifier.weight(1f), softWrap = true, style = MaterialTheme.typography.bodySmall)
                                 if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
                                     Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
                                 }
