@@ -975,13 +975,51 @@ private fun SpreadsheetScreen(
         }
         OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Cari data...") }, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { columnDialog = true }) { Text("+ Kolom") }
             OutlinedButton(onClick = {
                 val rows = data.rows.map { it.toMutableList() }.toMutableList()
                 rows.add(MutableList(data.columns.size) { "" })
                 onChange(note.copy(data = data.copy(rows = rows), updated = System.currentTimeMillis()))
             }) { Text("+ Baris") }
+            OutlinedButton(onClick = { showTaskDialog = true }) { Text("Task List") }
+            OutlinedButton(onClick = { pickAttachment.launch(arrayOf("*/*")) }) { Text("Lampiran") }
+        }
+        if (note.tasks.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.padding(8.dp)) {
+                    Text("Daftar tugas (" + note.tasks.count { it.done } + "/" + note.tasks.size + ")", fontWeight = FontWeight.Bold)
+                    note.tasks.forEach { task ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = task.done, onCheckedChange = { checked ->
+                                onChange(note.copy(tasks = note.tasks.map { if (it.id == task.id) it.copy(done = checked) else it }.toMutableList(), updated = System.currentTimeMillis()))
+                            })
+                            Text(task.title, Modifier.weight(1f))
+                            IconButton(onClick = { onChange(note.copy(tasks = note.tasks.filterNot { it.id == task.id }.toMutableList(), updated = System.currentTimeMillis())) }) {
+                                Icon(Icons.Default.Delete, "Hapus tugas")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (note.attachments.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.padding(8.dp)) {
+                    Text("Lampiran (" + note.attachments.size + ")", fontWeight = FontWeight.Bold)
+                    note.attachments.forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.name, Modifier.weight(1f), maxLines = 1)
+                            TextButton(onClick = { pendingAttachment = item; saveAttachment.launch(item.name) }) { Text("Ekspor") }
+                            IconButton(onClick = { onChange(note.copy(attachments = note.attachments.filterNot { it.id == item.id }.toMutableList(), updated = System.currentTimeMillis())) }) {
+                                Icon(Icons.Default.Delete, "Hapus lampiran")
+                            }
+                        }
+                    }
+                }
+            }
         }
         val width = 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
@@ -1033,6 +1071,16 @@ private fun SpreadsheetScreen(
                 }
             }
         }
+    }
+    if (showTaskDialog) {
+        AlertDialog(onDismissRequest = { showTaskDialog = false }, title = { Text("Tambah tugas") },
+            text = { OutlinedTextField(newTask, { newTask = it }, label = { Text("Nama tugas") }, singleLine = true) },
+            confirmButton = { TextButton(onClick = {
+                if (newTask.isNotBlank()) onChange(note.copy(tasks = (note.tasks + TaskEntry(java.util.UUID.randomUUID().toString(), newTask.trim())).toMutableList(), updated = System.currentTimeMillis()))
+                newTask = ""
+                showTaskDialog = false
+            }) { Text("Tambah") } },
+            dismissButton = { TextButton(onClick = { showTaskDialog = false }) { Text("Batal") } })
     }
     if (edit != null) {
         val e = edit!!
