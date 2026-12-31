@@ -131,7 +131,7 @@ private fun noteJson(note: NoteCard): JSONObject {
         note.data.rows.forEach { row -> array.put(JSONArray().also { cells ->
             row.forEach { cells.put(it) }
         }) }
-    })
+    }).put("columnWidths", JSONArray(note.data.columnWidths))
     return JSONObject().put("id", note.id).put("title", note.title)
         .put("data", data).put("label", note.label).put("color", note.color)
         .put("pinned", note.pinned).put("updated", note.updated)
@@ -1023,7 +1023,7 @@ private fun SpreadsheetScreen(
             }
         }
         val screenWidth = LocalConfiguration.current.screenWidthDp.dp - 20.dp
-        val width = if (data.columns.size in 1..3) screenWidth / data.columns.size else 132.dp
+        val width = if (data.columns.size in 1..3) (screenWidth - 16.dp * data.columns.size) / data.columns.size else 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
         val density = LocalDensity.current.density
         Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -1085,6 +1085,7 @@ private fun SpreadsheetScreen(
                                 }
                             }
                         }
+                        Spacer(Modifier.width(16.dp))
                     }
                     Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
                         modifier = Modifier.width(36.dp).height(42.dp)) {
