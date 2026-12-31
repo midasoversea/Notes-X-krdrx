@@ -74,8 +74,9 @@ private data class VaultData(val columns: MutableList<String>, val rows: Mutable
     }).toString()
 
     companion object {
-        fun parse(raw: String): VaultData {
-            val o = JSONObject(raw)
+        fun parse(raw: String): VaultData = parse(JSONObject(raw))
+
+        fun parse(o: JSONObject): VaultData {
             val cols = o.getJSONArray("columns")
             val rowsJson = o.getJSONArray("rows")
             val columns = MutableList(cols.length()) { i -> cols.getString(i) }
@@ -135,7 +136,7 @@ private data class VaultStore(
                         NoteCard(
                             item.optString("id", java.util.UUID.randomUUID().toString()),
                             item.optString("title", "Tanpa judul"),
-                            VaultData.parse(item.getJSONObject("data").toString()),
+                            VaultData.parse(item.getJSONObject("data")),
                             item.optString("label", ""), item.optInt("color", 0),
                             item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis())
                         )
