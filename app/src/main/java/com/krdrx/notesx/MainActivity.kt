@@ -13,11 +13,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -47,10 +51,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -61,6 +70,17 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import android.content.Intent
+import android.media.MediaRecorder
+import android.graphics.BitmapFactory
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import android.widget.Toast
+import java.util.Base64
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -68,10 +88,14 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-private data class VaultData(val columns: MutableList<String>, val rows: MutableList<MutableList<String>>) {
+private data class VaultData(
+    val columns: MutableList<String>,
+    val rows: MutableList<MutableList<String>>,
+    val columnWidths: MutableList<Float> = mutableListOf()
+) {
     fun json(): String = JSONObject().put("columns", JSONArray(columns)).put("rows", JSONArray().also { a ->
         rows.forEach { row -> a.put(JSONArray(row)) }
-    }).toString()
+    }).put("columnWidths", JSONArray(columnWidths)).toString()
 
     companion object {
         fun parse(raw: String): VaultData = parse(JSONObject(raw))
@@ -84,11 +108,18 @@ private data class VaultData(val columns: MutableList<String>, val rows: Mutable
                 val arr = rowsJson.getJSONArray(r)
                 MutableList(columns.size) { c -> if (c < arr.length()) arr.optString(c, "") else "" }
             }
-            return VaultData(columns, rows)
+            val widthsJson = o.optJSONArray("columnWidths")
+            val widths = MutableList(columns.size) { i ->
+                (if (widthsJson != null && i < widthsJson.length()) widthsJson.optDouble(i, 132.0).toFloat() else 132f).coerceIn(72f, 520f)
+            }
+            return VaultData(columns, rows, widths)
         }
-        fun empty() = VaultData(mutableListOf("Nama", "Username", "Password", "URL", "Catatan"), mutableListOf())
+        fun empty() = VaultData(mutableListOf("Nama", "Username", "Password", "URL", "Catatan"), mutableListOf(), MutableList(5) { 132f })
     }
 }
+
+private data class TaskEntry(val id: String, val title: String, val done: Boolean = false)
+private data class AttachmentEntry(val id: String, val name: String, val mime: String, val contentBase64: String)
 
 private data class NoteCard(
     val id: String,
@@ -97,7 +128,9 @@ private data class NoteCard(
     val label: String = "",
     val color: Int = 0,
     val pinned: Boolean = false,
-    val updated: Long = System.currentTimeMillis()
+    val updated: Long = System.currentTimeMillis(),
+    val tasks: MutableList<TaskEntry> = mutableListOf(),
+    val attachments: MutableList<AttachmentEntry> = mutableListOf()
 )
 
 private fun noteJson(note: NoteCard): JSONObject {
@@ -107,10 +140,12 @@ private fun noteJson(note: NoteCard): JSONObject {
         note.data.rows.forEach { row -> array.put(JSONArray().also { cells ->
             row.forEach { cells.put(it) }
         }) }
-    })
+    }).put("columnWidths", JSONArray(note.data.columnWidths))
     return JSONObject().put("id", note.id).put("title", note.title)
         .put("data", data).put("label", note.label).put("color", note.color)
         .put("pinned", note.pinned).put("updated", note.updated)
+        .put("tasks", JSONArray().also { a -> note.tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("done", it.done)) } })
+        .put("attachments", JSONArray().also { a -> note.attachments.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("mime", it.mime).put("content", it.contentBase64)) } })
 }
 
 private data class VaultStore(
@@ -138,7 +173,9 @@ private data class VaultStore(
                             item.optString("title", "Tanpa judul"),
                             VaultData.parse(item.getJSONObject("data")),
                             item.optString("label", ""), item.optInt("color", 0),
-                            item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis())
+                            item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis()),
+                            (item.optJSONArray("tasks") ?: JSONArray()).let { a -> MutableList(a.length()) { j -> a.getJSONObject(j).let { TaskEntry(it.optString("id", java.util.UUID.randomUUID().toString()), it.optString("title", ""), it.optBoolean("done", false)) } } },
+                            (item.optJSONArray("attachments") ?: JSONArray()).let { a -> MutableList(a.length()) { j -> a.getJSONObject(j).let { AttachmentEntry(it.optString("id", java.util.UUID.randomUUID().toString()), it.optString("name", "lampiran"), it.optString("mime", "application/octet-stream"), it.optString("content", "")) } } }
                         )
                     }
                 }
@@ -419,14 +456,16 @@ private fun NotesXApp() {
                                     notes = updated.notes.map { note ->
                                         note.copy(data = VaultData(
                                             note.data.columns.toMutableList(),
-                                            note.data.rows.map { it.toMutableList() }.toMutableList()
-                                        ))
+                                            note.data.rows.map { it.toMutableList() }.toMutableList(),
+                                            note.data.columnWidths.toMutableList()
+                                        ), tasks = note.tasks.toMutableList(), attachments = note.attachments.toMutableList())
                                     }.toMutableList(),
                                     trash = updated.trash.map { note ->
                                         note.copy(data = VaultData(
                                             note.data.columns.toMutableList(),
-                                            note.data.rows.map { it.toMutableList() }.toMutableList()
-                                        ))
+                                            note.data.rows.map { it.toMutableList() }.toMutableList(),
+                                            note.data.columnWidths.toMutableList()
+                                        ), tasks = note.tasks.toMutableList(), attachments = note.attachments.toMutableList())
                                     }.toMutableList()
                                 )
                             }
@@ -906,8 +945,107 @@ private fun SpreadsheetScreen(
     var newColumn by remember { mutableStateOf("") }
     var renameColumn by remember { mutableStateOf<Int?>(null) }
     var renamedTitle by remember { mutableStateOf("") }
+    var newTask by remember { mutableStateOf("") }
+    var showTaskDialog by remember { mutableStateOf(false) }
+    var pendingAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
+    var previewAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
     val data = note.data
     val context = LocalContext.current
+    val latestNote by rememberUpdatedState(note)
+    val tableScrollState = rememberScrollState()
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    fun startAudioRecording() {
+        try {
+            val file = File(context.cacheDir, "notesx-audio-" + System.currentTimeMillis() + ".m4a")
+            val activeRecorder = MediaRecorder()
+            activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            activeRecorder.setOutputFile(file.absolutePath)
+            activeRecorder.prepare()
+            activeRecorder.start()
+            recorder = activeRecorder
+            recordingFile = file
+            isRecording = true
+        } catch (e: Exception) {
+            recorder?.release()
+            recorder = null
+            recordingFile?.delete()
+            recordingFile = null
+            Toast.makeText(context, "Perekaman gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show()
+        }
+    }
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startAudioRecording()
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk merekam audio.", Toast.LENGTH_LONG).show()
+    }
+    fun stopAudioRecording() {
+        val activeRecorder = recorder
+        val file = recordingFile
+        try {
+            activeRecorder?.stop()
+            activeRecorder?.release()
+            recorder = null
+            isRecording = false
+            if (file != null && file.exists() && file.length() in 1..(20L * 1024 * 1024)) {
+                val encoded = Base64.getEncoder().encodeToString(file.readBytes())
+                val recordingName = "Rekaman-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".m4a"
+                val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), recordingName, "audio/mp4", encoded)
+                onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
+                Toast.makeText(context, "Rekaman tersimpan di vault.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Rekaman kosong atau melebihi batas 20 MB.", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            activeRecorder?.release()
+            Toast.makeText(context, "Rekaman gagal disimpan.", Toast.LENGTH_LONG).show()
+        } finally {
+            file?.delete()
+            recordingFile = null
+            recorder = null
+            isRecording = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { recorder?.stop() } catch (_: Exception) {}
+            recorder?.release()
+            recordingFile?.delete()
+        }
+    }
+    val pickAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) { val count = input.read(buffer); if (count < 0) break; total += count; require(total <= 20 * 1024 * 1024) { "Ukuran lampiran maksimal 20 MB." }; output.write(buffer, 0, count) }
+                output.toByteArray()
+            } ?: throw IllegalStateException("Berkas tidak dapat dibaca.")
+            val displayName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+            }
+            val name = displayName?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
+                ?: "lampiran"
+            val extension = name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+            val inferredMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            val mime = context.contentResolver.getType(uri) ?: inferredMime ?: "application/octet-stream"
+            val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), name, mime, Base64.getEncoder().encodeToString(bytes))
+            onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
+        } catch (e: Exception) { Toast.makeText(context, "Lampiran gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show() }
+    }
+    val saveAttachment = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val item = pendingAttachment
+        if (uri != null && item != null) try {
+            val bytes = Base64.getDecoder().decode(item.contentBase64)
+            context.contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) } ?: throw IllegalStateException("Lokasi penyimpanan tidak dapat dibuka.")
+            Toast.makeText(context, "Lampiran berhasil diekspor.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(context, "Ekspor gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show() }
+        pendingAttachment = null
+    }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
@@ -919,64 +1057,220 @@ private fun SpreadsheetScreen(
         }
         OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Cari data...") }, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { columnDialog = true }) { Text("+ Kolom") }
             OutlinedButton(onClick = {
                 val rows = data.rows.map { it.toMutableList() }.toMutableList()
                 rows.add(MutableList(data.columns.size) { "" })
                 onChange(note.copy(data = data.copy(rows = rows), updated = System.currentTimeMillis()))
             }) { Text("+ Baris") }
-        }
-        val width = 132.dp
-        val line = MaterialTheme.colorScheme.outlineVariant
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            data.columns.forEachIndexed { col, title ->
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
-                    modifier = Modifier.width(width).height(40.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
-                            Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
-                        }
-                        IconButton(onClick = {
-                            onChange(note.copy(data = data.copy(
-                                columns = data.columns.toMutableList().also { it.removeAt(col) },
-                                rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList()
-                            ), updated = System.currentTimeMillis()))
-                        }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp)) }
-                    }
-                }
+            OutlinedButton(onClick = { showTaskDialog = true }) { Text("Task List") }
+            FilledTonalButton(onClick = { pickAttachment.launch(arrayOf("*/*")) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Lampiran")
             }
+            if (isRecording) Button(onClick = { stopAudioRecording() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop rekam") }
+            else OutlinedButton(onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startAudioRecording()
+                else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }) { Text("Rekam audio") }
         }
-        LazyColumn(Modifier.weight(1f)) {
-            itemsIndexed(data.rows.mapIndexed { i, row -> i to row }.filter { (_, row) ->
-                query.isBlank() || row.any { it.contains(query, true) }
-            }) { _, pair ->
-                val ri = pair.first
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    pair.second.forEachIndexed { ci, value ->
-                        val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
-                        var reveal by remember(value, ri, ci) { mutableStateOf(false) }
-                        Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                            modifier = Modifier.width(width).height(42.dp).clickable { edit = Triple(ri, ci, value) }) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
-                                    Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                                if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
-                                    Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
-                                }
+        if (note.tasks.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.padding(8.dp)) {
+                    Text("Daftar tugas (" + note.tasks.count { it.done } + "/" + note.tasks.size + ")", fontWeight = FontWeight.Bold)
+                    note.tasks.forEach { task ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = task.done, onCheckedChange = { checked ->
+                                onChange(note.copy(tasks = note.tasks.map { if (it.id == task.id) it.copy(done = checked) else it }.toMutableList(), updated = System.currentTimeMillis()))
+                            })
+                            Text(task.title, Modifier.weight(1f))
+                            IconButton(onClick = { onChange(note.copy(tasks = note.tasks.filterNot { it.id == task.id }.toMutableList(), updated = System.currentTimeMillis())) }) {
+                                Icon(Icons.Default.Delete, "Hapus tugas")
                             }
                         }
                     }
-                    Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                        modifier = Modifier.width(36.dp).height(42.dp)) {
-                        IconButton(onClick = {
-                            onChange(note.copy(data = data.copy(rows = data.rows.toMutableList().also { it.removeAt(ri) }),
-                                updated = System.currentTimeMillis()))
-                        }) { Icon(Icons.Default.Delete, "Hapus baris", modifier = Modifier.size(15.dp)) }
+                }
+            }
+        }
+        if (note.attachments.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.padding(8.dp)) {
+                    Text("Lampiran (" + note.attachments.size + ")", fontWeight = FontWeight.Bold)
+                    note.attachments.forEach { item ->
+                        val isImage = item.mime.startsWith("image/")
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (isImage) previewAttachment = item
+                                    else try {
+                                        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
+                                        val file = File(context.cacheDir, "opened-" + item.id + "-" + safeName)
+                                        file.writeBytes(Base64.getDecoder().decode(item.contentBase64))
+                                        val contentUri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                                        val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(contentUri, item.mime.ifBlank { "*/*" })
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(openIntent)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Tidak ada aplikasi untuk membuka berkas ini: " + (e.message ?: item.name), Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isImage) {
+                                val thumb = remember(item.id) {
+                                    try {
+                                        val bytes = Base64.getDecoder().decode(item.contentBase64)
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                    } catch (_: Exception) { null }
+                                }
+                                if (thumb != null) {
+                                    Image(bitmap = thumb.asImageBitmap(), contentDescription = item.name,
+                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)),
+                                        contentScale = ContentScale.Crop)
+                                } else {
+                                    Surface(Modifier.size(64.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                                        Icon(Icons.Default.AttachFile, contentDescription = "Gambar tidak dapat ditampilkan", modifier = Modifier.padding(18.dp))
+                                    }
+                                }
+                            } else {
+                                Surface(Modifier.size(44.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, maxLines = 1, fontWeight = FontWeight.Medium)
+                                Text(if (isImage) "Ketuk untuk melihat foto" else item.mime,
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            TextButton(onClick = { pendingAttachment = item; saveAttachment.launch(item.name) }) { Text("Ekspor") }
+                            IconButton(onClick = { onChange(note.copy(attachments = note.attachments.filterNot { it.id == item.id }.toMutableList(), updated = System.currentTimeMillis())) }) {
+                                Icon(Icons.Default.Delete, "Hapus lampiran")
+                            }
+                        }
                     }
                 }
             }
         }
+        val screenWidth = LocalConfiguration.current.screenWidthDp.dp - 20.dp
+        val width = if (data.columns.size in 1..3) (screenWidth - 16.dp * data.columns.size) / data.columns.size else 132.dp
+        val line = MaterialTheme.colorScheme.outlineVariant
+        val density = LocalDensity.current.density
+        val columnWidths = data.columns.indices.map { col ->
+            (data.columnWidths.getOrNull(col)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).coerceIn(72f, 520f)
+        }
+        Row(Modifier.weight(1f).fillMaxWidth().horizontalScroll(tableScrollState)) {
+            Column {
+                Row {
+                    data.columns.forEachIndexed { col, title ->
+                        val colWidth = columnWidths[col].dp
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
+                            modifier = Modifier.width(colWidth).height(40.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { renameColumn = col; renamedTitle = title }, modifier = Modifier.weight(1f)) {
+                                    Text(highlightMatches(title, query), maxLines = 1, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(onClick = {
+                                    onChange(note.copy(data = data.copy(
+                                        columns = data.columns.toMutableList().also { it.removeAt(col) },
+                                        rows = data.rows.map { it.toMutableList().also { r -> if (col < r.size) r.removeAt(col) } }.toMutableList(),
+                                        columnWidths = data.columnWidths.toMutableList().also { if (col < it.size) it.removeAt(col) }
+                                    ), updated = System.currentTimeMillis()))
+                                }, modifier = Modifier.size(26.dp)) { Icon(Icons.Default.Delete, null, modifier = Modifier.size(14.dp)) }
+                            }
+                        }
+                        Box(Modifier.width(16.dp).height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .pointerInput(note.id, col) {
+                                detectDragGesturesAfterLongPress(onDrag = { change, drag ->
+                                    change.consume()
+                                    val latest = latestNote
+                                    val latestData = latest.data
+                                    if (col !in latestData.columns.indices) return@detectDragGesturesAfterLongPress
+                                    val widths = MutableList(latestData.columns.size) { i ->
+                                        (latestData.columnWidths.getOrNull(i)?.takeIf { it != 132f || latestData.columns.size > 3 } ?: width.value).coerceIn(72f, 520f)
+                                    }
+                                    widths[col] = (widths[col] + drag.x / density).coerceIn(72f, 520f)
+                                    onChange(latest.copy(data = latestData.copy(columnWidths = widths.toMutableList()), updated = System.currentTimeMillis()))
+                                })
+                            }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.width(3.dp).fillMaxHeight(0.72f).background(Color(0xFF269B69), RoundedCornerShape(2.dp)))
+                        }
+                    }
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                    itemsIndexed(data.rows.mapIndexed { i, row -> i to row }.filter { (_, row) ->
+                        query.isBlank() || row.any { it.contains(query, true) }
+                    }) { _, pair ->
+                        val ri = pair.first
+                        Row {
+                            pair.second.forEachIndexed { ci, value ->
+                                val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
+                                var reveal by remember(value, ri, ci) { mutableStateOf(false) }
+                                Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
+                                    modifier = Modifier.width(columnWidths.getOrElse(ci) { width.value }.dp)
+                                        .defaultMinSize(minHeight = 42.dp).clickable { edit = Triple(ri, ci, value) }) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
+                                            Modifier.weight(1f), softWrap = true, style = MaterialTheme.typography.bodySmall)
+                                        if (password && value.isNotEmpty()) IconButton(onClick = { reveal = !reveal }, modifier = Modifier.size(25.dp)) {
+                                            Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(16.dp))
+                            }
+                            Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
+                                modifier = Modifier.width(36.dp).height(42.dp)) {
+                                IconButton(onClick = {
+                                    onChange(note.copy(data = data.copy(rows = data.rows.toMutableList().also { it.removeAt(ri) }),
+                                        updated = System.currentTimeMillis()))
+                                }) { Icon(Icons.Default.Delete, "Hapus baris", modifier = Modifier.size(15.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    previewAttachment?.let { item ->
+        val imageBytes = remember(item.id) { try { Base64.getDecoder().decode(item.contentBase64) } catch (_: Exception) { ByteArray(0) } }
+        val bitmap = remember(item.id) {
+            if (imageBytes.isNotEmpty()) BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size) else null
+        }
+        AlertDialog(
+            onDismissRequest = { previewAttachment = null },
+            title = { Text(item.name, maxLines = 2) },
+            text = {
+                if (bitmap != null) {
+                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = item.name,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Fit)
+                } else {
+                    Text("Foto tidak dapat dibaca atau formatnya tidak didukung.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewAttachment = null }) { Text("Tutup") } },
+            dismissButton = { TextButton(onClick = { pendingAttachment = item; previewAttachment = null; saveAttachment.launch(item.name) }) { Text("Ekspor") } }
+        )
+    }
+    if (showTaskDialog) {
+        AlertDialog(onDismissRequest = { showTaskDialog = false }, title = { Text("Tambah tugas") },
+            text = { OutlinedTextField(newTask, { newTask = it }, label = { Text("Nama tugas") }, singleLine = true) },
+            confirmButton = { TextButton(onClick = {
+                if (newTask.isNotBlank()) onChange(note.copy(tasks = (note.tasks + TaskEntry(java.util.UUID.randomUUID().toString(), newTask.trim())).toMutableList(), updated = System.currentTimeMillis()))
+                newTask = ""
+                showTaskDialog = false
+            }) { Text("Tambah") } },
+            dismissButton = { TextButton(onClick = { showTaskDialog = false }) { Text("Batal") } })
     }
     if (edit != null) {
         val e = edit!!
