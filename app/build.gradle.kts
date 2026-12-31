@@ -47,6 +47,14 @@ android {
     }
 
     buildTypes {
+        create("perf") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".perf"
+            isDebuggable = false
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
         getByName("release") {
             isDebuggable = false
             isMinifyEnabled = false
