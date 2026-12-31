@@ -38,6 +38,15 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Build optimized performance APK
+        run: gradle assemblePerf
+      - name: Upload performance APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Notes-X-krdrx-perf
+          path: app/build/outputs/apk/perf/app-perf.apk
+          if-no-files-found: error
+
       - name: Build signed release APK
         if: ${{ inputs.build_release == true }}
         env:
