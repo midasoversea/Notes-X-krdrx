@@ -941,6 +941,67 @@ private fun SpreadsheetScreen(
     var pendingAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
     val data = note.data
     val context = LocalContext.current
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    fun startAudioRecording() {
+        try {
+            val file = File(context.cacheDir, "notesx-audio-" + System.currentTimeMillis() + ".m4a")
+            val activeRecorder = MediaRecorder()
+            activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            activeRecorder.setOutputFile(file.absolutePath)
+            activeRecorder.prepare()
+            activeRecorder.start()
+            recorder = activeRecorder
+            recordingFile = file
+            isRecording = true
+        } catch (e: Exception) {
+            recorder?.release()
+            recorder = null
+            recordingFile?.delete()
+            recordingFile = null
+            Toast.makeText(context, "Perekaman gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show()
+        }
+    }
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startAudioRecording()
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk merekam audio.", Toast.LENGTH_LONG).show()
+    }
+    fun stopAudioRecording() {
+        val activeRecorder = recorder
+        val file = recordingFile
+        try {
+            activeRecorder?.stop()
+            activeRecorder?.release()
+            recorder = null
+            isRecording = false
+            if (file != null && file.exists() && file.length() in 1..(20L * 1024 * 1024)) {
+                val encoded = Base64.getEncoder().encodeToString(file.readBytes())
+                val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), file.name, "audio/mp4", encoded)
+                onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
+                Toast.makeText(context, "Rekaman tersimpan di vault.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Rekaman kosong atau melebihi batas 20 MB.", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            activeRecorder?.release()
+            Toast.makeText(context, "Rekaman gagal disimpan.", Toast.LENGTH_LONG).show()
+        } finally {
+            file?.delete()
+            recordingFile = null
+            recorder = null
+            isRecording = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { recorder?.stop() } catch (_: Exception) {}
+            recorder?.release()
+            recordingFile?.delete()
+        }
+    }
     val pickAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) try {
             val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -985,6 +1046,11 @@ private fun SpreadsheetScreen(
             }) { Text("+ Baris") }
             OutlinedButton(onClick = { showTaskDialog = true }) { Text("Task List") }
             OutlinedButton(onClick = { pickAttachment.launch(arrayOf("*/*")) }) { Text("Lampiran") }
+            if (isRecording) Button(onClick = { stopAudioRecording() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop rekam") }
+            else OutlinedButton(onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startAudioRecording()
+                else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }) { Text("Rekam audio") }
         }
         if (note.tasks.isNotEmpty()) {
             Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(10.dp),
