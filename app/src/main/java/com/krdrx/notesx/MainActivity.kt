@@ -18,6 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -61,6 +63,14 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import android.content.Intent
+import android.media.MediaRecorder
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import android.widget.Toast
+import java.util.Base64
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -68,10 +78,14 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-private data class VaultData(val columns: MutableList<String>, val rows: MutableList<MutableList<String>>) {
+private data class VaultData(
+    val columns: MutableList<String>,
+    val rows: MutableList<MutableList<String>>,
+    val columnWidths: MutableList<Float> = mutableListOf()
+) {
     fun json(): String = JSONObject().put("columns", JSONArray(columns)).put("rows", JSONArray().also { a ->
         rows.forEach { row -> a.put(JSONArray(row)) }
-    }).toString()
+    }).put("columnWidths", JSONArray(columnWidths)).toString()
 
     companion object {
         fun parse(raw: String): VaultData = parse(JSONObject(raw))
@@ -84,11 +98,18 @@ private data class VaultData(val columns: MutableList<String>, val rows: Mutable
                 val arr = rowsJson.getJSONArray(r)
                 MutableList(columns.size) { c -> if (c < arr.length()) arr.optString(c, "") else "" }
             }
-            return VaultData(columns, rows)
+            val widthsJson = o.optJSONArray("columnWidths")
+            val widths = MutableList(columns.size) { i ->
+                (if (widthsJson != null && i < widthsJson.length()) widthsJson.optDouble(i, 132.0).toFloat() else 132f).coerceIn(72f, 520f)
+            }
+            return VaultData(columns, rows, widths)
         }
-        fun empty() = VaultData(mutableListOf("Nama", "Username", "Password", "URL", "Catatan"), mutableListOf())
+        fun empty() = VaultData(mutableListOf("Nama", "Username", "Password", "URL", "Catatan"), mutableListOf(), MutableList(5) { 132f })
     }
 }
+
+private data class TaskEntry(val id: String, val title: String, val done: Boolean = false)
+private data class AttachmentEntry(val id: String, val name: String, val mime: String, val contentBase64: String)
 
 private data class NoteCard(
     val id: String,
@@ -97,7 +118,9 @@ private data class NoteCard(
     val label: String = "",
     val color: Int = 0,
     val pinned: Boolean = false,
-    val updated: Long = System.currentTimeMillis()
+    val updated: Long = System.currentTimeMillis(),
+    val tasks: MutableList<TaskEntry> = mutableListOf(),
+    val attachments: MutableList<AttachmentEntry> = mutableListOf()
 )
 
 private fun noteJson(note: NoteCard): JSONObject {
@@ -111,6 +134,8 @@ private fun noteJson(note: NoteCard): JSONObject {
     return JSONObject().put("id", note.id).put("title", note.title)
         .put("data", data).put("label", note.label).put("color", note.color)
         .put("pinned", note.pinned).put("updated", note.updated)
+        .put("tasks", JSONArray().also { a -> note.tasks.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("done", it.done)) } })
+        .put("attachments", JSONArray().also { a -> note.attachments.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("mime", it.mime).put("content", it.contentBase64)) } })
 }
 
 private data class VaultStore(
@@ -138,7 +163,9 @@ private data class VaultStore(
                             item.optString("title", "Tanpa judul"),
                             VaultData.parse(item.getJSONObject("data")),
                             item.optString("label", ""), item.optInt("color", 0),
-                            item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis())
+                            item.optBoolean("pinned", false), item.optLong("updated", System.currentTimeMillis()),
+                            (item.optJSONArray("tasks") ?: JSONArray()).let { a -> MutableList(a.length()) { j -> a.getJSONObject(j).let { TaskEntry(it.optString("id", java.util.UUID.randomUUID().toString()), it.optString("title", ""), it.optBoolean("done", false)) } } },
+                            (item.optJSONArray("attachments") ?: JSONArray()).let { a -> MutableList(a.length()) { j -> a.getJSONObject(j).let { AttachmentEntry(it.optString("id", java.util.UUID.randomUUID().toString()), it.optString("name", "lampiran"), it.optString("mime", "application/octet-stream"), it.optString("content", "")) } } }
                         )
                     }
                 }
@@ -419,14 +446,16 @@ private fun NotesXApp() {
                                     notes = updated.notes.map { note ->
                                         note.copy(data = VaultData(
                                             note.data.columns.toMutableList(),
-                                            note.data.rows.map { it.toMutableList() }.toMutableList()
-                                        ))
+                                            note.data.rows.map { it.toMutableList() }.toMutableList(),
+                                            note.data.columnWidths.toMutableList()
+                                        ), tasks = note.tasks.toMutableList(), attachments = note.attachments.toMutableList())
                                     }.toMutableList(),
                                     trash = updated.trash.map { note ->
                                         note.copy(data = VaultData(
                                             note.data.columns.toMutableList(),
-                                            note.data.rows.map { it.toMutableList() }.toMutableList()
-                                        ))
+                                            note.data.rows.map { it.toMutableList() }.toMutableList(),
+                                            note.data.columnWidths.toMutableList()
+                                        ), tasks = note.tasks.toMutableList(), attachments = note.attachments.toMutableList())
                                     }.toMutableList()
                                 )
                             }
