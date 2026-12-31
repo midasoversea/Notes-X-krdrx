@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,7 +71,6 @@ import org.json.JSONObject
 import java.io.File
 import android.content.Intent
 import android.media.MediaRecorder
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.Manifest
 import android.content.pm.PackageManager
@@ -1099,8 +1099,10 @@ private fun SpreadsheetScreen(
                         ) {
                             if (isImage) {
                                 val thumb = remember(item.id) {
-                                    try { BitmapFactory.decodeByteArray(Base64.getDecoder().decode(item.contentBase64), 0, Base64.getDecoder().decode(item.contentBase64).size) }
-                                    catch (_: Exception) { null }
+                                    try {
+                                        val bytes = Base64.getDecoder().decode(item.contentBase64)
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                    } catch (_: Exception) { null }
                                 }
                                 if (thumb != null) {
                                     Image(bitmap = thumb.asImageBitmap(), contentDescription = item.name,
