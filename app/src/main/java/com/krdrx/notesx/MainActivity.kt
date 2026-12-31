@@ -935,8 +935,35 @@ private fun SpreadsheetScreen(
     var newColumn by remember { mutableStateOf("") }
     var renameColumn by remember { mutableStateOf<Int?>(null) }
     var renamedTitle by remember { mutableStateOf("") }
+    var newTask by remember { mutableStateOf("") }
+    var showTaskDialog by remember { mutableStateOf(false) }
+    var pendingAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
     val data = note.data
     val context = LocalContext.current
+    val pickAttachment = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) { val count = input.read(buffer); if (count < 0) break; total += count; require(total <= 20 * 1024 * 1024) { "Ukuran lampiran maksimal 20 MB." }; output.write(buffer, 0, count) }
+                output.toByteArray()
+            } ?: throw IllegalStateException("Berkas tidak dapat dibaca.")
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "lampiran"
+            val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), name, mime, Base64.getEncoder().encodeToString(bytes))
+            onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
+        } catch (e: Exception) { Toast.makeText(context, "Lampiran gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show() }
+    }
+    val saveAttachment = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val item = pendingAttachment
+        if (uri != null && item != null) try {
+            val bytes = Base64.getDecoder().decode(item.contentBase64)
+            context.contentResolver.openOutputStream(uri, "w")?.use { it.write(bytes) } ?: throw IllegalStateException("Lokasi penyimpanan tidak dapat dibuka.")
+            Toast.makeText(context, "Lampiran berhasil diekspor.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) { Toast.makeText(context, "Ekspor gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show() }
+        pendingAttachment = null
+    }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Kembali") }
