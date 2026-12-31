@@ -401,13 +401,27 @@ private fun NotesXApp() {
                     data = updated
                     dark = updated.darkTheme
                     val password = pin
-                    val snapshot = updated.copy(notes = updated.notes.map { note ->
-                        note.copy(data = VaultData(note.data.columns.toMutableList(), note.data.rows.map { it.toMutableList() }.toMutableList()))
-                    }.toMutableList(), trash = updated.trash.map { note ->
-                        note.copy(data = VaultData(note.data.columns.toMutableList(), note.data.rows.map { it.toMutableList() }.toMutableList()))
-                    }.toMutableList())
                     scope.launch {
-                        saveMutex.withLock { withContext(Dispatchers.IO) { crypto.save(password, snapshot) } }
+                        saveMutex.withLock {
+                            // Salin data besar di dispatcher latar, bukan thread UI.
+                            val snapshot = withContext(Dispatchers.Default) {
+                                updated.copy(
+                                    notes = updated.notes.map { note ->
+                                        note.copy(data = VaultData(
+                                            note.data.columns.toMutableList(),
+                                            note.data.rows.map { it.toMutableList() }.toMutableList()
+                                        ))
+                                    }.toMutableList(),
+                                    trash = updated.trash.map { note ->
+                                        note.copy(data = VaultData(
+                                            note.data.columns.toMutableList(),
+                                            note.data.rows.map { it.toMutableList() }.toMutableList()
+                                        ))
+                                    }.toMutableList()
+                                )
+                            }
+                            withContext(Dispatchers.IO) { crypto.save(password, snapshot) }
+                        }
                     }
                 },
                 onLock = {
