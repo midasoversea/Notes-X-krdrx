@@ -73,6 +73,8 @@ import java.io.File
 import android.content.Intent
 import android.media.MediaRecorder
 import android.graphics.BitmapFactory
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -949,6 +951,8 @@ private fun SpreadsheetScreen(
     var previewAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
     val data = note.data
     val context = LocalContext.current
+    val latestNote by rememberUpdatedState(note)
+    val tableScrollState = rememberScrollState()
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
     var isRecording by remember { mutableStateOf(false) }
@@ -987,7 +991,8 @@ private fun SpreadsheetScreen(
             isRecording = false
             if (file != null && file.exists() && file.length() in 1..(20L * 1024 * 1024)) {
                 val encoded = Base64.getEncoder().encodeToString(file.readBytes())
-                val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), file.name, "audio/mp4", encoded)
+                val recordingName = "Rekaman-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()) + ".m4a"
+                val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), recordingName, "audio/mp4", encoded)
                 onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
                 Toast.makeText(context, "Rekaman tersimpan di vault.", Toast.LENGTH_SHORT).show()
             } else {
@@ -1019,8 +1024,15 @@ private fun SpreadsheetScreen(
                 while (true) { val count = input.read(buffer); if (count < 0) break; total += count; require(total <= 20 * 1024 * 1024) { "Ukuran lampiran maksimal 20 MB." }; output.write(buffer, 0, count) }
                 output.toByteArray()
             } ?: throw IllegalStateException("Berkas tidak dapat dibaca.")
-            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "lampiran"
-            val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            val displayName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+            }
+            val name = displayName?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
+                ?: "lampiran"
+            val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val inferredMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            val mime = context.contentResolver.getType(uri) ?: inferredMime ?: "application/octet-stream"
             val item = AttachmentEntry(java.util.UUID.randomUUID().toString(), name, mime, Base64.getEncoder().encodeToString(bytes))
             onChange(note.copy(attachments = (note.attachments + item).toMutableList(), updated = System.currentTimeMillis()))
         } catch (e: Exception) { Toast.makeText(context, "Lampiran gagal: " + (e.message ?: "galat"), Toast.LENGTH_LONG).show() }
@@ -1094,7 +1106,22 @@ private fun SpreadsheetScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { if (isImage) previewAttachment = item else { pendingAttachment = item; saveAttachment.launch(item.name) } }
+                                .clickable {
+                                    if (isImage) previewAttachment = item
+                                    else try {
+                                        val safeName = item.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }
+                                        val file = File(context.cacheDir, "opened-" + item.id + "-" + safeName)
+                                        file.writeBytes(Base64.getDecoder().decode(item.contentBase64))
+                                        val contentUri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                                        val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(contentUri, item.mime.ifBlank { "*/*" })
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(openIntent)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Tidak ada aplikasi untuk membuka berkas ini: " + (e.message ?: item.name), Toast.LENGTH_LONG).show()
+                                    }
+                                }
                                 .padding(vertical = 4.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1138,7 +1165,7 @@ private fun SpreadsheetScreen(
         val width = if (data.columns.size in 1..3) (screenWidth - 16.dp * data.columns.size) / data.columns.size else 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
         val density = LocalDensity.current.density
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(tableScrollState)) {
             data.columns.forEachIndexed { col, title ->
                 val colWidth = (data.columnWidths.getOrNull(col)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).dp
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
@@ -1157,10 +1184,15 @@ private fun SpreadsheetScreen(
                     }
                 }
                 Box(Modifier.width(16.dp).height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .pointerInput(col, data.columnWidths) {
+                    .pointerInput(note.id, col) {
                         detectDragGesturesAfterLongPress(onDrag = { change, drag ->
                             change.consume()
-                            val widths = MutableList(data.columns.size) { i -> data.columnWidths.getOrNull(i)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value }
+                            val latest = latestNote
+                            val latestData = latest.data
+                            val widths = MutableList(latestData.columns.size) { i ->
+                                latestData.columnWidths.getOrNull(i)?.takeIf { it != 132f || latestData.columns.size > 3 } ?: width.value
+                            }
+                            if (col !in widths.indices) return@detectDragGesturesAfterLongPress
                             val current = widths[col]
                             val delta = drag.x / density
                             if (col < widths.lastIndex) {
@@ -1170,7 +1202,7 @@ private fun SpreadsheetScreen(
                             } else {
                                 widths[col] = (current + delta).coerceIn(72f, 520f)
                             }
-                            onChange(note.copy(data = data.copy(columnWidths = widths), updated = System.currentTimeMillis()))
+                            onChange(latest.copy(data = latestData.copy(columnWidths = widths.toMutableList()), updated = System.currentTimeMillis()))
                         })
                     }, contentAlignment = Alignment.Center) {
                     Box(Modifier.width(3.dp).fillMaxHeight(0.72f).background(Color(0xFF269B69), RoundedCornerShape(2.dp)))
@@ -1182,7 +1214,7 @@ private fun SpreadsheetScreen(
                 query.isBlank() || row.any { it.contains(query, true) }
             }) { _, pair ->
                 val ri = pair.first
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.horizontalScroll(tableScrollState)) {
                     pair.second.forEachIndexed { ci, value ->
                         val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
                         var reveal by remember(value, ri, ci) { mutableStateOf(false) }
