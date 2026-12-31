@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
@@ -67,6 +70,8 @@ import org.json.JSONObject
 import java.io.File
 import android.content.Intent
 import android.media.MediaRecorder
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -940,6 +945,7 @@ private fun SpreadsheetScreen(
     var newTask by remember { mutableStateOf("") }
     var showTaskDialog by remember { mutableStateOf(false) }
     var pendingAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
+    var previewAttachment by remember { mutableStateOf<AttachmentEntry?>(null) }
     val data = note.data
     val context = LocalContext.current
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
@@ -1038,7 +1044,7 @@ private fun SpreadsheetScreen(
         }
         OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Cari data...") }, singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(onClick = { columnDialog = true }) { Text("+ Kolom") }
             OutlinedButton(onClick = {
                 val rows = data.rows.map { it.toMutableList() }.toMutableList()
@@ -1046,7 +1052,12 @@ private fun SpreadsheetScreen(
                 onChange(note.copy(data = data.copy(rows = rows), updated = System.currentTimeMillis()))
             }) { Text("+ Baris") }
             OutlinedButton(onClick = { showTaskDialog = true }) { Text("Task List") }
-            OutlinedButton(onClick = { pickAttachment.launch(arrayOf("*/*")) }) { Text("Lampiran") }
+            FilledTonalButton(onClick = { pickAttachment.launch(arrayOf("*/*")) },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Lampiran")
+            }
             if (isRecording) Button(onClick = { stopAudioRecording() }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Stop rekam") }
             else OutlinedButton(onClick = {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startAudioRecording()
@@ -1078,8 +1089,39 @@ private fun SpreadsheetScreen(
                 Column(Modifier.padding(8.dp)) {
                     Text("Lampiran (" + note.attachments.size + ")", fontWeight = FontWeight.Bold)
                     note.attachments.forEach { item ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.name, Modifier.weight(1f), maxLines = 1)
+                        val isImage = item.mime.startsWith("image/")
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { if (isImage) previewAttachment = item else { pendingAttachment = item; saveAttachment.launch(item.name) } }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isImage) {
+                                val thumb = remember(item.id) {
+                                    try { BitmapFactory.decodeByteArray(Base64.getDecoder().decode(item.contentBase64), 0, Base64.getDecoder().decode(item.contentBase64).size) }
+                                    catch (_: Exception) { null }
+                                }
+                                if (thumb != null) {
+                                    Image(bitmap = thumb.asImageBitmap(), contentDescription = item.name,
+                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(6.dp)),
+                                        contentScale = ContentScale.Crop)
+                                } else {
+                                    Surface(Modifier.size(64.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                                        Icon(Icons.Default.AttachFile, contentDescription = "Gambar tidak dapat ditampilkan", modifier = Modifier.padding(18.dp))
+                                    }
+                                }
+                            } else {
+                                Surface(Modifier.size(44.dp), color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, maxLines = 1, fontWeight = FontWeight.Medium)
+                                Text(if (isImage) "Ketuk untuk melihat foto" else item.mime,
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                             TextButton(onClick = { pendingAttachment = item; saveAttachment.launch(item.name) }) { Text("Ekspor") }
                             IconButton(onClick = { onChange(note.copy(attachments = note.attachments.filterNot { it.id == item.id }.toMutableList(), updated = System.currentTimeMillis())) }) {
                                 Icon(Icons.Default.Delete, "Hapus lampiran")
@@ -1164,6 +1206,27 @@ private fun SpreadsheetScreen(
                 }
             }
         }
+    }
+    previewAttachment?.let { item ->
+        val imageBytes = remember(item.id) { try { Base64.getDecoder().decode(item.contentBase64) } catch (_: Exception) { ByteArray(0) } }
+        val bitmap = remember(item.id) {
+            if (imageBytes.isNotEmpty()) BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size) else null
+        }
+        AlertDialog(
+            onDismissRequest = { previewAttachment = null },
+            title = { Text(item.name, maxLines = 2) },
+            text = {
+                if (bitmap != null) {
+                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = item.name,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Fit)
+                } else {
+                    Text("Foto tidak dapat dibaca atau formatnya tidak didukung.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewAttachment = null }) { Text("Tutup") } },
+            dismissButton = { TextButton(onClick = { pendingAttachment = item; previewAttachment = null; saveAttachment.launch(item.name) }) { Text("Ekspor") } }
+        )
     }
     if (showTaskDialog) {
         AlertDialog(onDismissRequest = { showTaskDialog = false }, title = { Text("Tambah tugas") },
