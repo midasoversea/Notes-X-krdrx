@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -1021,12 +1022,13 @@ private fun SpreadsheetScreen(
                 }
             }
         }
-        val width = 132.dp
+        val screenWidth = LocalConfiguration.current.screenWidthDp.dp - 20.dp
+        val width = if (data.columns.size in 1..3) screenWidth / data.columns.size else 132.dp
         val line = MaterialTheme.colorScheme.outlineVariant
         val density = LocalDensity.current.density
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             data.columns.forEachIndexed { col, title ->
-                val colWidth = (data.columnWidths.getOrNull(col) ?: width.value).dp
+                val colWidth = (data.columnWidths.getOrNull(col)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).dp
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, border = BorderStroke(0.7.dp, line),
                     modifier = Modifier.width(colWidth).height(40.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1046,7 +1048,7 @@ private fun SpreadsheetScreen(
                     .pointerInput(col, data.columnWidths) {
                         detectDragGesturesAfterLongPress(onDrag = { change, drag ->
                             change.consume()
-                            val widths = MutableList(data.columns.size) { i -> data.columnWidths.getOrNull(i) ?: width.value }
+                            val widths = MutableList(data.columns.size) { i -> data.columnWidths.getOrNull(i)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value }
                             val current = widths[col]
                             val delta = drag.x / density
                             if (col < widths.lastIndex) {
@@ -1073,7 +1075,7 @@ private fun SpreadsheetScreen(
                         val password = data.columns.getOrNull(ci)?.let { it.contains("password", true) || it.contains("sandi", true) } == true
                         var reveal by remember(value, ri, ci) { mutableStateOf(false) }
                         Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(0.7.dp, line),
-                            modifier = Modifier.width((data.columnWidths.getOrNull(ci) ?: width.value).dp)
+                            modifier = Modifier.width((data.columnWidths.getOrNull(ci)?.takeIf { it != 132f || data.columns.size > 3 } ?: width.value).dp)
                                 .defaultMinSize(minHeight = 42.dp).clickable { edit = Triple(ri, ci, value) }) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (password && !reveal && value.isNotEmpty()) buildAnnotatedString { append("••••••••") } else highlightMatches(value, query),
